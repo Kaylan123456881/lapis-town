@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Lapis Town - Record Edition</title>
+    <style>
+        body { margin: 0; background: #0a1128; display: flex; justify-content: center; align-items: center; height: 100vh; overflow: hidden; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        canvas { border: 6px solid #1a2a3a; border-radius: 15px; cursor: pointer; box-shadow: 0 20px 80px rgba(0,0,0,0.6); }
+    </style>
+
+    <!-- PWA additions -->
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#0f1b2d">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <link rel="apple-touch-icon" href="icon-192.png">
+</head>
+<body>
+    <canvas id="gameCanvas" width="380" height="640"></canvas>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+const COLORS = {
+    lapis: {r: 38, g: 97, b: 156},
+    midnight: {r: 15, g: 27, b: 45},
+    lilac: "#D8BFD8",
+    white: "#FFFFFF",
+    bottleGreen: "#006A4E",
+    avocado: "#568203",
+    earthBrown: "#6D4C41",
+    grass: "#3E2723"
+};
+
+let gameState = 'START';
+let score = 0;
+let highScore = localStorage.getItem('fb_lapis_high') || 0;
+let recordFlash = 0;
+
+let currentGravity = 0.26;
+let currentPipeSpeed = 3.0;
+let currentPipeGap = 175;
+let currentPipeSpacing = 250;
+
+let bird = { x: 90, y: 320, velocity: 0, r: 15, alive: true };
+let pipes = [];
+let particles = [];
+let townX = 0;
+
+const stars = Array.from({length: 40}, () => ({
+    x: Math.random() * canvas.width, y: Math.random() * 400,
+    size: Math.random() * 1.5, blink: Math.random() * Math.PI
+}));
+
+const townBuildings = Array.from({length: 12}, () => ({
+    w: Math.random() * 40 + 30, h: Math.random() * 100 + 40, x: 0
+})).map((b, i, arr) => {
+    b.x = i === 0 ? 0 : arr[i-1].x + arr[i-1].w + 15;
+    return b;
+});
+const totalTownWidth = townBuildings[townBuildings.length-1].x + townBuildings[townBuildings.length-1].w;
+
+function lerpColor(c1, c2, amt) {
+    const r = Math.round(c1.r + (c2.r - c1.r) * amt);
+    const g = Math.round(c1.g + (c2.g - c1.g) * amt);
+    const b = Math.round(c1.b + (c2.b - c1.b) * amt);
+    return `rgb(${r}, ${g}, ${b})`;
+}
+
+function handleInput() {
+    if (gameState === 'START') { resetGame(); gameState = 'PLAYING'; bird.velocity = -6.0; }
+    else if (gameState === 'PLAYING' && bird.alive) { bird.velocity = -6.0; }
+    else if (gameState === 'GAMEOVER') { gameState = 'START'; }
+}
+
+window.addEventListener('keydown', (e) => { if (e.code === 'Space') handleInput(); });
+canvas.addEventListener('mousedown', (e) => { e.preventDefault(); handleInput(); });
+
+function resetGame() {
+    bird = { x: 90, y: 320, velocity: 0, r: 15, alive: true };
+    pipes = [];
+    particles = [];
+    score = 0;
+    recordFlash = 0;
+    currentGravity = 0.26;
+    currentPipeSpeed = 3.0;
+}
+
+function updateDifficulty() {
+    currentPipeSpeed = 3.0 + (score * 0.05);
+    currentPipeGap = Math.max(130, 175 - (score * 1.2));
+    currentPipeSpacing = Math.max(180, 250 - (score * 1.5));
+    currentGravity = 0.26 + (score * 0.002);
+}
+
+function update() {
+    if (gameState !== 'PLAYING') return;
+    updateDifficulty();
+    if (bird.alive) {
+        bird.velocity += currentGravity;
+        bird.y += bird.velocity;
+        townX -= 0.8;
+        if (townX <= -totalTownWidth) townX = 0;
+    }
+    if (recordFlash > 0) recordFlash--;
+
+    for(let i = particles.length - 1; i >= 0; i--) {
+        let p = particles[i];
+        p.x += p.vx; p.y += p.vy; p.life -= 0.025;
+        if(p.life <= 0) particles.splice(i, 1);
+    }
+    if (pipes.length === 0 || pipes[pipes.length-1].x < canvas.width - currentPipeSpacing) {
+        let h = Math.random() * (canvas.height - 350) + 100;
+        pipes.push({ x: canvas.width, top: h, passed: false });
+    }
+    pipes.forEach((p, i) => {
+        p.x -= currentPipeSpeed;
+        if (bird.alive && bird.x + 12 > p.x && bird.x - 12 < p.x + 75) {
+            if (bird.y - 12 < p.top || bird.y + 12 > p.top + currentPipeGap) die();
+        }
+        if (!p.passed && bird.x > p.x + 75) { 
+            score++; 
+            p.passed = true; 
+            if (score > highScore && score > 0) {
+                if (highScore > 0 && recordFlash === 0 && score === parseInt(highScore) + 1) recordFlash = 90;
+                highScore = score;
+                localStorage.setItem('fb_lapis_high', highScore);
+            }
+        }
+        if (p.x < -100) pipes.splice(i, 1);
+    });
+    if (bird.alive && (bird.y > 535 || bird.y < 0)) die();
+    if (!bird.alive && particles.length === 0) gameState = 'GAMEOVER';
+}
+
+function die() {
+    if(!bird.alive) return;
+    bird.alive = false;
+    for(let i=0; i<25; i++) {
+        particles.push({
+            x: bird.x, y: bird.y,
+            vx: (Math.random()-0.5) * 12, vy: (Math.random()-0.5) * 12,
+            size: Math.random() * 6 + 2, life: 1.0, color: COLORS.lilac
+        });
+    }
+}
+
+function drawPipe(x, h, isTop) {
+    let w = 75;
+    let grad = ctx.createLinearGradient(x, 0, x + w, 0);
+    grad.addColorStop(0, COLORS.bottleGreen);
+    grad.addColorStop(0.5, COLORS.avocado);
+    grad.addColorStop(1, COLORS.bottleGreen);
+    ctx.fillStyle = grad;
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "#002a1f";
+    if (isTop) {
+        ctx.fillRect(x, 0, w, h); ctx.strokeRect(x, 0, w, h);
+        ctx.fillStyle = COLORS.bottleGreen; ctx.fillRect(x-4, h-25, w+8, 25); ctx.strokeRect(x-4, h-25, w+8, 25);
+    } else {
+        let y = h + currentPipeGap;
+        ctx.fillRect(x, y, w, canvas.height - y); ctx.strokeRect(x, y, w, canvas.height - y);
+        ctx.fillStyle = COLORS.bottleGreen; ctx.fillRect(x-4, y, w+8, 25); ctx.strokeRect(x-4, y, w+8, 25);
+    }
+}
+
+function draw() {
+    const transitionAmt = (Math.sin((score * Math.PI / 10) - (Math.PI / 2)) + 1) / 2;
+    ctx.fillStyle = lerpColor(COLORS.lapis, COLORS.midnight, transitionAmt);
+    ctx.fillRect(0,0,canvas.width, canvas.height);
+    if (transitionAmt > 0.1) {
+        ctx.save(); ctx.globalAlpha = transitionAmt;
+        stars.forEach(s => {
+            s.blink += 0.05;
+            let opacity = (Math.sin(s.blink) + 1) / 2;
+            ctx.fillStyle = `rgba(255, 255, 255, ${opacity})`;
+            ctx.beginPath(); ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2); ctx.fill();
+        });
+        ctx.restore();
+    }
+    ctx.fillStyle = `rgba(0, 0, 0, ${0.1 + (transitionAmt * 0.3)})`;
+    for (let i = 0; i < 2; i++) {
+        let offsetX = townX + (i * totalTownWidth);
+        townBuildings.forEach(b => { ctx.fillRect(offsetX + b.x, 550 - b.h, b.w, b.h); });
+    }
+    pipes.forEach(p => { drawPipe(p.x, p.top, true); drawPipe(p.x, p.top, false); });
+    ctx.fillStyle = COLORS.earthBrown; ctx.fillRect(0, 550, canvas.width, 90);
+    ctx.fillStyle = COLORS.grass; ctx.fillRect(0, 550, canvas.width, 15);
+    if (bird.alive) {
+        ctx.save(); ctx.translate(bird.x, bird.y);
+        ctx.rotate(Math.min(Math.PI/4, Math.max(-Math.PI/4, bird.velocity * 0.1)));
+        ctx.fillStyle = COLORS.lilac; ctx.beginPath(); ctx.ellipse(0, 0, 18, 14, 0, 0, Math.PI*2); ctx.fill();
+        ctx.strokeStyle = COLORS.white; ctx.lineWidth = 2; ctx.stroke();
+        ctx.fillStyle = COLORS.white; ctx.beginPath(); ctx.ellipse(-8, 2, 8, 5, 0, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = "black"; ctx.beginPath(); ctx.arc(10, -4, 2, 0, Math.PI*2); ctx.fill();
+        ctx.restore();
+    }
+    particles.forEach(p => {
+        ctx.globalAlpha = p.life; ctx.fillStyle = p.color;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI*2); ctx.fill();
+    });
+    ctx.globalAlpha = 1;
+    ctx.textAlign = "center"; ctx.fillStyle = COLORS.white;
+    if (gameState === 'START') {
+        ctx.font = "bold 40px 'Segoe UI'"; ctx.fillText("LAPIS TOWN", canvas.width/2, 240);
+        ctx.font = "18px Arial"; ctx.fillText("TAP OR SPACE TO FLY", canvas.width/2, 300);
+        ctx.font = "bold 22px Arial"; ctx.fillText(`HIGH SCORE: ${highScore}`, canvas.width/2, 480);
+    } else if (gameState === 'PLAYING') {
+        if (recordFlash > 0) {
+            ctx.save();
+            ctx.shadowBlur = 15; ctx.shadowColor = "gold";
+            ctx.fillStyle = "#FFD700";
+            ctx.font = "bold 20px Arial";
+            ctx.fillText("NEW RECORD!", canvas.width/2, 160);
+            ctx.restore();
+        }
+        ctx.font = "bold 65px Arial"; 
+        if (score > 0 && score >= highScore) {
+            ctx.shadowBlur = 10; ctx.shadowColor = "white";
+        }
+        ctx.fillText(score, canvas.width/2, 100);
+        ctx.shadowBlur = 0;
+    } else if (gameState === 'GAMEOVER') {
+        ctx.fillStyle = "rgba(0,0,0,0.4)"; ctx.fillRect(0,0,canvas.width,canvas.height);
+        ctx.font = "bold 42px Arial"; ctx.fillText("GAME OVER", canvas.width/2, 280);
+        ctx.font = "24px Arial"; ctx.fillText(`SCORE: ${score} | BEST: ${highScore}`, canvas.width/2, 350);
+        ctx.font = "16px Arial"; ctx.fillText("CLICK TO RESTART", canvas.width/2, 460);
+    }
+}
+
+function loop() { update(); draw(); requestAnimationFrame(loop); }
+loop();
+
+// PWA: register service worker
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('service-worker.js');
+}
+</script>
+</body>
+</html>
